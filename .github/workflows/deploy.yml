@@ -1,0 +1,72 @@
+# ทุกครั้งที่ push เข้า main จะตรวจโค้ดแล้วอัปขึ้น alwaysdata ให้อัตโนมัติ
+# ต้องตั้ง Secrets ก่อน (ดู DEPLOY.md): ALWAYSDATA_ACCOUNT, FTP_PASSWORD, DB_PASSWORD
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      ACCOUNT: ${{ secrets.ALWAYSDATA_ACCOUNT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ตรวจ syntax PHP ทุกไฟล์
+        run: |
+          fail=0
+          for f in $(git ls-files '*.php'); do php -l "$f" > /dev/null || fail=1; done
+          exit $fail
+
+      - name: เช็คว่าตั้ง Secrets แล้วหรือยัง
+        id: check
+        run: |
+          if [ -z "$ACCOUNT" ]; then
+            echo "::warning::ยังไม่ได้ตั้ง Secrets เลยข้ามการอัปขึ้นเว็บ (ดู DEPLOY.md)"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: สร้าง config.server.php
+        if: steps.check.outputs.ok == 'true'
+        env:
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_NAME: ${{ secrets.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER }}
+        run: |
+          php -r '
+            $a = getenv("ACCOUNT");
+            $c = [
+              "db_host" => "mysql-$a.alwaysdata.net",
+              "db_name" => getenv("DB_NAME") ?: "{$a}_payroll",
+              "db_user" => getenv("DB_USER") ?: $a,
+              "db_pass" => getenv("DB_PASSWORD"),
+            ];
+            file_put_contents("config.server.php", "<?php\nreturn " . var_export($c, true) . ";\n");
+          '
+
+      - name: อัปโหลดขึ้น alwaysdata
+        if: steps.check.outputs.ok == 'true'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ftp-${{ secrets.ALWAYSDATA_ACCOUNT }}.alwaysdata.net
+          username: ${{ secrets.FTP_USER || secrets.ALWAYSDATA_ACCOUNT }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          server-dir: www/
+          exclude: |
+            **/.git*
+            **/.git*/**
+            .github/**
+            **/*.md
+
+      - name: ลิงก์เว็บ
+        if: steps.check.outputs.ok == 'true'
+        run: echo "::notice::เว็บอยู่ที่ https://$ACCOUNT.alwaysdata.net/"
