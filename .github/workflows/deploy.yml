@@ -15,7 +15,7 @@ jobs:
     env:
       ACCOUNT: ${{ secrets.ALWAYSDATA_ACCOUNT }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: ตรวจ syntax PHP ทุกไฟล์
         run: |
@@ -53,19 +53,24 @@ jobs:
 
       - name: อัปโหลดขึ้น alwaysdata
         if: steps.check.outputs.ok == 'true'
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: ftp-${{ secrets.ALWAYSDATA_ACCOUNT }}.alwaysdata.net
-          username: ${{ secrets.FTP_USER || secrets.ALWAYSDATA_ACCOUNT }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          protocol: ftps
-          port: 21
-          server-dir: www/
-          exclude: |
-            **/.git*
-            **/.git*/**
-            .github/**
-            **/*.md
+        env:
+          FTP_USER: ${{ secrets.FTP_USER || secrets.ALWAYSDATA_ACCOUNT }}
+          LFTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          sudo apt-get update -qq > /dev/null && sudo apt-get install -y -qq lftp > /dev/null
+          # FTPS แบบเข้ารหัสทั้งช่องคำสั่งและช่องข้อมูล อัปเฉพาะไฟล์ที่เปลี่ยน ไม่ลบรูปบิลบนเว็บ
+          lftp --env-password -u "$FTP_USER" "ftps://ftp-$ACCOUNT.alwaysdata.net:990" -e "
+            set ssl:verify-certificate yes;
+            set ftp:ssl-protect-data true;
+            set ftp:passive-mode true;
+            set net:timeout 30;
+            set net:max-retries 3;
+            set net:reconnect-interval-base 5;
+            mirror --reverse --verbose --parallel=3 \
+              --exclude-glob .git/ --exclude-glob .github/ \
+              --exclude-glob .git* --exclude-glob *.md \
+              ./ www/;
+            quit"
 
       - name: ลิงก์เว็บ
         if: steps.check.outputs.ok == 'true'
